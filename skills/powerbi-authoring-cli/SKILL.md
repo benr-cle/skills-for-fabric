@@ -57,6 +57,7 @@ description: >
 | Data Sources & Parameters | [SKILL.md § Data Sources & Parameters](#data-sources--parameters) | Get/update data sources and parameters |
 | Permissions | [SKILL.md § Permissions](#permissions) | Grant/update dataset user permissions |
 | Deployment Pipelines | [SKILL.md § Deployment Pipelines](#deployment-pipelines) | List, get stages, deploy between stages |
+| Report Operations | [SKILL.md § Report Operations](#report-operations) | List reports, read definition.pbir, rebind to a different model, find orphans |
 | Agentic Workflow | [SKILL.md § Agentic Workflow](#agentic-workflow) | Step-by-step: discover → create → verify → refresh → validate |
 | Troubleshooting | [SKILL.md § Troubleshooting](#troubleshooting) | Common errors table: LRO, auth, TMDL encoding, refresh |
 | Examples | [SKILL.md § Examples](#examples) | Create model, download definition, refresh, deploy |
@@ -406,6 +407,9 @@ Use `?updateMetadata=true` query parameter only when the `.platform` file must b
 | Refresh dataset | ✅ | Power BI Datasets API (Phase 4) |
 | Add/modify single measure or column | ⚠️ Route to `powerbi-modeling-mcp` | Full definition round-trip is inefficient |
 | Create reports | ❌ | Not in scope — separate definition format (PBIR) |
+| List reports / get report definition | ✅ | `GET .../reports` / `POST .../reports/{id}/getDefinition` |
+| Rebind report to a different semantic model | ✅ | Update `definition.pbir` payload, POST to `updateDefinition` |
+| Delete orphaned semantic model | ✅ | `DELETE /v1/workspaces/{id}/semanticModels/{id}` |
 
 ---
 
@@ -642,6 +646,173 @@ az rest --method post \
 ```
 
 > Omit the `items` array to deploy all items in the stage. The deploy call returns `202 Accepted` — poll using the [LRO pattern](../../common/COMMON-CLI.md#long-running-operations-lro-pattern).
+
+---
+
+## Report Operations
+
+Reports are Fabric items with their own `getDefinition` / `updateDefinition` APIs (same LRO pattern as semantic models). The `definition.pbir` part inside every report definition holds the semantic model binding. Fabric REST API only supports **`byConnection`** references (not `byPath`).
+
+### definition.pbir Structure
+
+```json
+{
+  "version": "4.0",
+  "datasetReference": {
+    "byConnection": {
+      "connectionString": "Data Source=powerbi://api.powerbi.com/v1.0/myorg/<WorkspaceName>;Initial Catalog=<SemanticModelDisplayName>",
+      "pbiServiceModelId": null,
+      "pbiModelVirtualServerName": "sobe_wowvirtualserver",
+      "pbiModelDatabaseName": "<semantic-model-item-guid>",
+      "name": "EntityDataSource",
+      "connectionType": "pbiServiceXmlaStyleLive"
+    }
+  }
+}
+```
+
+`pbiModelDatabaseName` is the semantic model's Fabric item GUID. `connectionString` contains the workspace display name and semantic model display name.
+
+### List Reports
+
+```bash
+WS_ID="<workspaceId>"
+az rest --method get \
+  --resource "https://api.fabric.microsoft.com" \
+  --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/reports" \
+  --query "value[].{name:displayName, id:id}" \
+  --output table
+```
+
+### Get Report Definition and Extract Bound Model ID
+
+`getDefinition` for reports follows the same POST + LRO pattern as semantic models.
+
+```bash
+WS_ID="<workspaceId>"
+REPORT_ID="<reportId>"
+
+# Get definition (may return 200 or 202 — follow LRO if 202)
+DEF=$(az rest --method post \
+  --resource "https://api.fabric.microsoft.com" \
+  --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/reports/$REPORT_ID/getDefinition" \
+  --body '{}' --output json)
+
+# Extract and decode definition.pbir to see the model binding
+echo "$DEF" \
+  | jq -r '.definition.parts[] | select(.path == "definition.pbir") | .payload' \
+  | base64 -d \
+  | jq '{modelId: .datasetReference.byConnection.pbiModelDatabaseName,
+         connectionString: .datasetReference.byConnection.connectionString}'
+```
+
+### Rebind a Report to a Different Semantic Model
+
+Retrieve the full definition, update only the `definition.pbir` payload, then resubmit **all parts** (excluding `.platform`).
+
+```bash
+WS_ID="<workspaceId>"
+REPORT_ID="<reportId>"
+NEW_MODEL_ID="<targetSemanticModelId>"
+NEW_MODEL_NAME="<targetSemanticModelDisplayName>"
+WS_NAME="<workspaceDisplayName>"
+
+# 1. Get current definition
+DEF=$(az rest --method post \
+  --resource "https://api.fabric.microsoft.com" \
+  --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/reports/$REPORT_ID/getDefinition" \
+  --body '{}' --output json)
+
+# 2. Determine format (PBIR-Legacy has report.json at root; PBIR has definition/report.json)
+FORMAT="PBIR"
+echo "$DEF" | jq -e '.definition.parts[] | select(.path == "report.json")' \
+  &>/dev/null && FORMAT="PBIR-Legacy"
+
+# 3. Build updated payload: replace definition.pbir, keep all other parts unchanged
+jq -n \
+  --arg fmt "$FORMAT" \
+  --arg mid "$NEW_MODEL_ID" \
+  --arg mname "$NEW_MODEL_NAME" \
+  --arg wsname "$WS_NAME" \
+  --argjson parts "$(echo "$DEF" | jq '[.definition.parts[] | select(.path != ".platform")]')" \
+'{
+  "definition": {
+    "format": $fmt,
+    "parts": [
+      $parts[] |
+      if .path == "definition.pbir" then
+        .payload = (
+          .payload | @base64d | fromjson
+          | .datasetReference.byConnection.pbiModelDatabaseName = $mid
+          | .datasetReference.byConnection.connectionString =
+              ("Data Source=powerbi://api.powerbi.com/v1.0/myorg/" + $wsname
+               + ";Initial Catalog=" + $mname)
+          | tojson | @base64
+        )
+      else . end
+    ]
+  }
+}' > /tmp/rebind.json
+
+# 4. Apply the update
+az rest --method post \
+  --resource "https://api.fabric.microsoft.com" \
+  --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/reports/$REPORT_ID/updateDefinition" \
+  --headers "Content-Type=application/json" \
+  --body @/tmp/rebind.json
+```
+
+> **Critical**: Include ALL parts (excluding `.platform`) in `updateDefinition`. The API replaces the entire definition; omitting parts deletes them.
+
+### Find Orphaned Semantic Models
+
+After rebinding, identify models no longer referenced by any report (safe to delete).
+
+```bash
+WS_ID="<workspaceId>"
+
+# Collect all model IDs currently referenced by reports
+MODELS_IN_USE=$(
+  az rest --method get \
+    --resource "https://api.fabric.microsoft.com" \
+    --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/reports" \
+    --output json \
+  | jq -r '.value[].id' | while read -r rid; do
+      az rest --method post \
+        --resource "https://api.fabric.microsoft.com" \
+        --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/reports/$rid/getDefinition" \
+        --body '{}' --output json 2>/dev/null \
+      | jq -r '.definition.parts[]
+               | select(.path == "definition.pbir")
+               | .payload | @base64d | fromjson
+               | .datasetReference.byConnection.pbiModelDatabaseName' 2>/dev/null || true
+    done | sort -u
+)
+
+# List all semantic models and flag those not in use
+az rest --method get \
+  --resource "https://api.fabric.microsoft.com" \
+  --url "https://api.fabric.microsoft.com/v1/workspaces/$WS_ID/semanticModels" \
+  --output json \
+| jq -r '.value[] | [.id, .displayName] | @tsv' \
+| while IFS=$'\t' read -r model_id model_name; do
+    if ! echo "$MODELS_IN_USE" | grep -qx "$model_id"; then
+      echo "ORPHAN: $model_name ($model_id)"
+    fi
+  done
+```
+
+### Bulk Consolidation Script
+
+For consolidating duplicate models across an entire workspace, use the provided script:
+
+```bash
+# From the repository root:
+./scripts/consolidate-semantic-models.sh --dry-run
+./scripts/consolidate-semantic-models.sh --delete-orphans
+```
+
+See [`scripts/consolidate-semantic-models.sh`](../../../scripts/consolidate-semantic-models.sh) for full options and documentation.
 
 ---
 
