@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fabric Schema Visualizer – Operations_Prod</title>
+  <link rel="stylesheet" href="/static/style.css" />
+  <!-- vis-network (pinned stable release) -->
+  <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/dist/vis-network.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/dist/dist/vis-network.min.css" />
+</head>
+<body>
+
+<!-- ──────────────────── Sidebar ──────────────────── -->
+<aside id="sidebar">
+  <div id="sidebar-header">
+    <div id="logo">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <rect x="2" y="2" width="9" height="9" rx="2" fill="#0078d4"/>
+        <rect x="13" y="2" width="9" height="9" rx="2" fill="#50e6ff"/>
+        <rect x="2" y="13" width="9" height="9" rx="2" fill="#50e6ff"/>
+        <rect x="13" y="13" width="9" height="9" rx="2" fill="#0078d4"/>
+      </svg>
+      <span>Fabric Visualizer</span>
+    </div>
+  </div>
+
+  <!-- Workspace selector -->
+  <div class="sidebar-section">
+    <label class="section-label" for="ws-input">Workspace</label>
+    <div id="ws-row">
+      <input
+        id="ws-input"
+        type="text"
+        value="Operations_Prod"
+        placeholder="Workspace name…"
+        autocomplete="off"
+        spellcheck="false"
+      />
+      <button id="load-btn" title="Load workspace">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+        </svg>
+      </button>
+    </div>
+    <div id="ws-list-container" style="display:none">
+      <div id="ws-list"></div>
+    </div>
+  </div>
+
+  <!-- Summary stats -->
+  <div class="sidebar-section" id="summary-section" style="display:none">
+    <div class="section-label">Workspace Summary</div>
+    <div id="summary-stats"></div>
+  </div>
+
+  <!-- Type filters -->
+  <div class="sidebar-section" id="filter-section" style="display:none">
+    <div class="section-label">Filter by Type</div>
+    <div id="type-filters"></div>
+    <div id="filter-actions">
+      <button class="text-btn" id="filter-all">All</button>
+      <button class="text-btn" id="filter-none">None</button>
+    </div>
+  </div>
+
+  <!-- Layout controls -->
+  <div class="sidebar-section" id="layout-section" style="display:none">
+    <div class="section-label">Layout</div>
+    <div id="layout-btns">
+      <button class="layout-btn active" data-layout="physics">Physics</button>
+      <button class="layout-btn" data-layout="hierarchical">Hierarchical</button>
+    </div>
+    <div id="view-actions">
+      <button class="text-btn" id="fit-btn">Fit to view</button>
+      <button class="text-btn" id="reset-btn">Reset zoom</button>
+    </div>
+  </div>
+
+  <!-- Legend -->
+  <div class="sidebar-section" id="legend-section" style="display:none">
+    <div class="section-label">Legend</div>
+    <div id="legend"></div>
+  </div>
+</aside>
+
+<!-- ──────────────────── Main area ──────────────────── -->
+<main id="main">
+
+  <!-- Toolbar -->
+  <div id="toolbar">
+    <div id="toolbar-left">
+      <div id="workspace-title">
+        <span id="ws-name-display">Operations_Prod</span>
+        <span id="ws-badge" class="badge" style="display:none"></span>
+      </div>
+    </div>
+    <div id="toolbar-right">
+      <div id="search-box">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" style="opacity:.5">
+          <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
+        </svg>
+        <input id="search-input" type="text" placeholder="Search items…" autocomplete="off" />
+        <button id="search-clear" title="Clear">×</button>
+      </div>
+      <button id="refresh-btn" title="Refresh (bypass cache)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/>
+        </svg>
+        Refresh
+      </button>
+    </div>
+  </div>
+
+  <!-- Graph canvas -->
+  <div id="graph-container">
+    <!-- Loading overlay -->
+    <div id="loading" class="hidden">
+      <div id="loading-inner">
+        <div class="spinner"></div>
+        <div id="loading-text">Connecting to Fabric…</div>
+        <div id="loading-sub">Discovering workspace items and schemas</div>
+      </div>
+    </div>
+
+    <!-- Error overlay -->
+    <div id="error-panel" class="hidden">
+      <div id="error-inner">
+        <div id="error-icon">⚠</div>
+        <div id="error-title">Unable to load workspace</div>
+        <div id="error-body"></div>
+        <div id="error-hint"></div>
+        <button id="error-retry">Try Again</button>
+      </div>
+    </div>
+
+    <!-- Empty state -->
+    <div id="empty-state" class="hidden">
+      <div>
+        <div style="font-size:48px;margin-bottom:12px">📭</div>
+        <div style="font-size:18px;font-weight:600">No items found</div>
+        <div style="opacity:.6;margin-top:6px">The workspace appears to be empty.</div>
+      </div>
+    </div>
+
+    <!-- vis.js target -->
+    <div id="graph"></div>
+  </div>
+</main>
+
+<!-- ──────────────────── Detail panel ──────────────────── -->
+<div id="detail-panel" class="hidden">
+  <div id="detail-header">
+    <div id="detail-title-row">
+      <div id="detail-icon"></div>
+      <div>
+        <div id="detail-name"></div>
+        <div id="detail-type-badge"></div>
+      </div>
+    </div>
+    <button id="detail-close">×</button>
+  </div>
+  <div id="detail-body">
+
+    <!-- Properties -->
+    <div class="detail-section" id="detail-props-section">
+      <div class="detail-section-title">Properties</div>
+      <div id="detail-props"></div>
+    </div>
+
+    <!-- Tables -->
+    <div class="detail-section" id="detail-tables-section">
+      <div class="detail-section-title">
+        Tables
+        <span id="detail-table-count" class="badge"></span>
+      </div>
+      <div id="detail-tables"></div>
+    </div>
+
+    <!-- Activities (pipelines) -->
+    <div class="detail-section" id="detail-activities-section">
+      <div class="detail-section-title">
+        Pipeline Activities
+        <span id="detail-activity-count" class="badge"></span>
+      </div>
+      <div id="detail-activities"></div>
+    </div>
+
+    <!-- Connections -->
+    <div class="detail-section" id="detail-connections-section">
+      <div class="detail-section-title">Data Connections</div>
+      <div id="detail-connections"></div>
+    </div>
+
+    <!-- Open in Fabric -->
+    <div class="detail-section">
+      <a id="detail-fabric-link" href="#" target="_blank" rel="noopener" class="fabric-link hidden">
+        Open in Microsoft Fabric ↗
+      </a>
+    </div>
+  </div>
+</div>
+
+<!-- Status bar -->
+<div id="statusbar">
+  <span id="status-text">Ready</span>
+  <span id="status-cache"></span>
+</div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>
