@@ -1,0 +1,26 @@
+{
+  "expo": {
+    "name": "Fabric Operations",
+    "slug": "fabric-operations",
+    "scheme": "fabricops",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#0078D4"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.yourorg.fabricoperations"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0078D4"
+      },
+      "package": "com.yourorg.fabricoperations"
+    },
+    "plugins": [
+      "expo-secure-store"
+    ]
+  }
+}
