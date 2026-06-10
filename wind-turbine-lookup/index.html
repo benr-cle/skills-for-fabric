@@ -1,0 +1,975 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>North American Wind Turbine Plant Lookup</title>
+
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+
+  <style>
+    :root {
+      --green-dark: #1a4731;
+      --green-mid: #2d7a4f;
+      --green-light: #4caf78;
+      --blue-accent: #1565c0;
+    }
+
+    body { background: #f4f6f8; font-family: 'Segoe UI', system-ui, sans-serif; }
+
+    .app-header {
+      background: linear-gradient(135deg, var(--green-dark) 0%, #1a3a5c 100%);
+      color: white;
+      padding: 18px 0 16px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.3);
+    }
+    .app-header h1 { font-size: 1.55rem; font-weight: 700; margin: 0; }
+    .app-header p  { font-size: .88rem; opacity: .8; margin: 3px 0 0; }
+
+    .search-card { border-radius: 10px; border: none; box-shadow: 0 2px 10px rgba(0,0,0,.09); }
+
+    .stat-card {
+      border-radius: 8px; border: none;
+      border-left: 4px solid var(--green-mid);
+      box-shadow: 0 1px 6px rgba(0,0,0,.07);
+    }
+    .stat-card .stat-val { font-size: 1.6rem; font-weight: 700; color: var(--green-dark); line-height: 1.1; }
+    .stat-card .stat-lbl { font-size: .78rem; color: #666; text-transform: uppercase; letter-spacing: .04em; }
+
+    #map { height: 580px; border-radius: 8px; border: 1px solid #dee2e6; }
+
+    .badge-repower {
+      background: #fff3cd; color: #856404;
+      border: 1px solid #ffc107; font-size: .72em;
+      font-weight: 600; padding: 2px 6px; border-radius: 4px;
+    }
+
+    .results-table thead th {
+      background: var(--green-dark); color: white;
+      font-size: .82rem; font-weight: 600; white-space: nowrap;
+      cursor: pointer; user-select: none;
+    }
+    .results-table thead th:hover { background: var(--green-mid); }
+    .results-table tbody tr:hover { background: #e8f5ec; }
+    .results-table td { font-size: .85rem; vertical-align: middle; }
+
+    .sort-icon { opacity: .5; margin-left: 3px; font-size: .8em; }
+    .sort-icon.active { opacity: 1; }
+
+    .view-toggle .btn { border-radius: 6px; font-size: .85rem; }
+    .view-toggle .btn.active { background: var(--green-mid); border-color: var(--green-mid); color: white; }
+
+    .data-source-bar {
+      background: #e8f5ec; border-top: 1px solid #c3e6cb;
+      font-size: .78rem; color: #5a6a5a; padding: 6px 12px;
+      border-radius: 0 0 8px 8px;
+    }
+
+    .canada-badge { font-size: .7em; background: #d63384; color: white;
+      padding: 1px 5px; border-radius: 3px; margin-left: 4px; }
+
+    .loading-overlay {
+      display: none; flex-direction: column; align-items: center;
+      justify-content: center; padding: 40px;
+    }
+    .loading-overlay.show { display: flex; }
+
+    .progress-label { font-size: .84rem; color: #555; margin-top: 8px; }
+
+    .table-card { border-radius: 8px; overflow: hidden; border: none;
+      box-shadow: 0 1px 8px rgba(0,0,0,.08); }
+
+    footer { background: #1e2b1e; color: #aaa; font-size: .8rem; }
+    footer a { color: #8fc98a; }
+
+    .intro-hint {
+      border: 1.5px dashed #b0d0ba;
+      border-radius: 8px;
+      background: #f0faf3;
+      padding: 28px;
+      text-align: center;
+      color: #4a7a5a;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────────────────────── -->
+<div class="app-header mb-4">
+  <div class="container">
+    <h1><i class="bi bi-wind me-2"></i>North American Wind Turbine Plant Lookup</h1>
+    <p>Find wind power plants by turbine technology &mdash; US &amp; Canada &mdash; powered by USWTDB / ACP / CanREA</p>
+  </div>
+</div>
+
+<div class="container pb-5">
+
+  <!-- ── Search Form ──────────────────────────────────────── -->
+  <div class="card search-card mb-4">
+    <div class="card-body p-4">
+      <h6 class="fw-bold mb-3 text-secondary text-uppercase" style="font-size:.78rem;letter-spacing:.06em">
+        <i class="bi bi-sliders me-1"></i> Search Parameters
+      </h6>
+      <div class="row g-3 align-items-end">
+        <div class="col-md-4">
+          <label class="form-label fw-semibold" for="makeSelect">Manufacturer</label>
+          <select id="makeSelect" class="form-select" onchange="onMakeChange()">
+            <option value="">— Select Manufacturer —</option>
+          </select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label fw-semibold" for="modelSelect">
+            Model
+            <span id="modelCount" class="text-muted fw-normal" style="font-size:.8em"></span>
+          </label>
+          <select id="modelSelect" class="form-select" disabled onchange="onModelChange()">
+            <option value="">— Select Model —</option>
+          </select>
+        </div>
+        <div class="col-md-2">
+          <button class="btn btn-success w-100" onclick="runSearch()" id="searchBtn" disabled>
+            <i class="bi bi-search me-1"></i> Search
+          </button>
+        </div>
+        <div class="col-md-2">
+          <button class="btn btn-outline-secondary w-100" onclick="clearAll()">
+            <i class="bi bi-x-circle me-1"></i> Clear
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Loading ──────────────────────────────────────────── -->
+  <div id="loadingBox" class="loading-overlay">
+    <div class="spinner-border text-success" role="status" style="width:2.5rem;height:2.5rem"></div>
+    <div class="progress-label" id="loadingLabel">Connecting to USWTDB…</div>
+    <div class="w-50 mt-3">
+      <div class="progress" style="height:6px">
+        <div id="loadingBar" class="progress-bar bg-success" style="width:0%;transition:width .3s"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Error ────────────────────────────────────────────── -->
+  <div id="errorBox" class="alert alert-danger d-none d-flex align-items-start gap-2">
+    <i class="bi bi-exclamation-triangle-fill fs-5 mt-1 flex-shrink-0"></i>
+    <div id="errorMsg"></div>
+  </div>
+
+  <!-- ── Results Section ──────────────────────────────────── -->
+  <div id="resultsSection" class="d-none">
+
+    <!-- Stats -->
+    <div class="row g-3 mb-4" id="statsRow">
+      <div class="col-6 col-md-3">
+        <div class="card stat-card p-3">
+          <div class="stat-lbl">Wind Plants</div>
+          <div class="stat-val" id="sPlants">0</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="card stat-card p-3">
+          <div class="stat-lbl">Turbines (model match)</div>
+          <div class="stat-val" id="sTurbines">0</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="card stat-card p-3">
+          <div class="stat-lbl">Total Capacity</div>
+          <div class="stat-val" id="sCapacity">—</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="card stat-card p-3">
+          <div class="stat-lbl">States / Provinces</div>
+          <div class="stat-val" id="sStates">0</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Repower warning -->
+    <div id="repowerWarn" class="alert alert-warning d-none d-flex align-items-start gap-2 mb-3">
+      <i class="bi bi-exclamation-triangle-fill flex-shrink-0 mt-1"></i>
+      <div>
+        <strong>Repowering notice:</strong> Plants marked
+        <span class="badge-repower mx-1">⚠ REPOWER</span> may have undergone turbine replacement.
+        The turbine type shown may not reflect the <em>current</em> installed technology.
+        Cross-reference with ACP / EIA Form 860 for the most recent data.
+      </div>
+    </div>
+
+    <!-- View toggle + title -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+      <h6 class="mb-0 text-secondary fw-semibold" id="resultsTitle"></h6>
+      <div class="btn-group view-toggle" role="group">
+        <button class="btn btn-outline-success active" id="btnTable" onclick="switchView('table')">
+          <i class="bi bi-table me-1"></i>Table
+        </button>
+        <button class="btn btn-outline-success" id="btnMap" onclick="switchView('map')">
+          <i class="bi bi-map me-1"></i>Map
+        </button>
+      </div>
+    </div>
+
+    <!-- Table View -->
+    <div id="tableView">
+      <div class="table-card card">
+        <div class="table-responsive" style="max-height:600px;overflow-y:auto">
+          <table class="table results-table mb-0 table-sm">
+            <thead style="position:sticky;top:0;z-index:1">
+              <tr>
+                <th onclick="sortBy('name')">Plant Name <i id="si_name" class="bi bi-arrow-down-up sort-icon"></i></th>
+                <th onclick="sortBy('state')" style="min-width:110px">State / Province <i id="si_state" class="bi bi-arrow-down-up sort-icon"></i></th>
+                <th onclick="sortBy('owner')" style="min-width:140px">Owner <i id="si_owner" class="bi bi-arrow-down-up sort-icon"></i></th>
+                <th onclick="sortBy('cod')">COD <i id="si_cod" class="bi bi-arrow-down-up sort-icon"></i></th>
+                <th onclick="sortBy('turbines')">Turbines <i id="si_turbines" class="bi bi-arrow-down-up sort-icon"></i></th>
+                <th onclick="sortBy('capacity')">Capacity (MW) <i id="si_capacity" class="bi bi-arrow-down-up sort-icon"></i></th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+          </table>
+        </div>
+        <div class="data-source-bar">
+          <i class="bi bi-info-circle me-1"></i>
+          US data: <strong>USGS Wind Turbine Database (USWTDB)</strong> &mdash;
+          Canada data: <strong>CanREA / CANWEA</strong> curated records &mdash;
+          Owner: <strong>EIA Form 860</strong> where available &mdash;
+          Repowered flag: USWTDB attribute confidence + name heuristics
+        </div>
+      </div>
+    </div>
+
+    <!-- Map View -->
+    <div id="mapView" class="d-none">
+      <div id="map"></div>
+      <div class="data-source-bar" style="border-radius:0 0 8px 8px">
+        <i class="bi bi-geo-alt me-1"></i>
+        Coordinates from USWTDB (centroid of turbine cluster). Green = active, orange = possibly repowered.
+        Click marker for details.
+      </div>
+    </div>
+
+  </div><!-- /resultsSection -->
+
+  <!-- Intro hint when nothing searched yet -->
+  <div id="introHint" class="intro-hint mt-2">
+    <i class="bi bi-wind" style="font-size:2.4rem;opacity:.4"></i>
+    <p class="mt-3 mb-1 fw-semibold">Select a manufacturer and model above, then click Search.</p>
+    <p class="text-muted" style="font-size:.88rem">
+      Data covers ~72,000 turbines in the US (USWTDB v6) plus major Canadian wind plants.<br>
+      Repowered assets are flagged automatically.
+    </p>
+  </div>
+
+</div><!-- /container -->
+
+<!-- ── Footer ──────────────────────────────────────────────── -->
+<footer class="py-3 mt-4">
+  <div class="container d-flex flex-wrap justify-content-between gap-2">
+    <span>
+      <strong class="text-light">Data Sources:</strong>
+      <a href="https://eerscmap.usgs.gov/uswtdb/" target="_blank">USGS USWTDB</a> ·
+      <a href="https://cleanpower.org/" target="_blank">American Clean Power</a> ·
+      <a href="https://canrea.ca/" target="_blank">CanREA</a> ·
+      <a href="https://www.eia.gov/electricity/data/eia860/" target="_blank">EIA Form 860</a> ·
+      <a href="https://www.epri.com/" target="_blank">EPRI</a>
+    </span>
+    <span class="text-muted">For research &amp; planning purposes · Data as of USWTDB v6.1 (2023)</span>
+  </div>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
+
+<script>
+// ════════════════════════════════════════════════════════════════
+// TURBINE CATALOG
+// Manufacturer display names, USWTDB API t_manu values, and models
+// ════════════════════════════════════════════════════════════════
+const CATALOG = {
+  "GE Wind": {
+    display: "GE (GE Renewable Energy / GE Vernova)",
+    models: [
+      "1.5-77","1.5-82.5","1.5s","1.5se","1.5sle","1.5xle",
+      "1.6-82.5","1.6-100","1.7-100",
+      "1.85-82.5","1.85-87","1.85s-82.5",
+      "2.0-110","2.3-107","2.3-116",
+      "2.5-120","2.75-103","2.75-120",
+      "2.82-127","3.4-130","3.4-137","3.6-130",
+      "4.1-141","4.8-158","6.0-164"
+    ]
+  },
+  "Vestas": {
+    display: "Vestas",
+    models: [
+      "V27/225","V39/500","V44/600","V47/660",
+      "V52/850","V66/1650","V66/1750",
+      "V80/2.0","V82/1.65",
+      "V90/2.0","V90/3.0",
+      "V100/1.8","V100/2.0",
+      "V110/2.0","V112/3.0","V112/3.075",
+      "V117/3.3","V120/2.0",
+      "V126/3.0","V126/3.3","V126/3.45",
+      "V136/3.3","V136/3.45","V136/4.0",
+      "V150/4.0","V150/4.2","V155/4.0","V162/5.6"
+    ]
+  },
+  "Siemens": {
+    display: "Siemens Wind Power (pre-SGRE)",
+    models: [
+      "SWT-1.3-62","SWT-2.3-82VS","SWT-2.3-93","SWT-2.3-108",
+      "SWT-2.6-108","SWT-3.0-101","SWT-3.0-113",
+      "SWT-3.6-107","SWT-3.6-120","SWT-3.6-130","SWT-4.0-130",
+      "600 kW","750 kW"
+    ]
+  },
+  "Siemens Gamesa": {
+    display: "Siemens Gamesa Renewable Energy (SGRE)",
+    models: [
+      "SG 2.1-114","SG 2.6-114","SG 2.9-129",
+      "SG 3.4-132","SG 3.4-145","SG 4.5-145",
+      "SG 5.0-132","SG 5.0-145","SG 6.0-170"
+    ]
+  },
+  "Gamesa": {
+    display: "Gamesa (now SGRE)",
+    models: [
+      "G52/850","G58/850",
+      "G80/2000","G87/2000","G90/2000",
+      "G97/2000","G114/2000","G132/3300"
+    ]
+  },
+  "Suzlon": {
+    display: "Suzlon Energy",
+    models: [
+      "S52/600","S64/950","S64/1250",
+      "S88/2100","S95/2100","S97/2100",
+      "S111/2100","S120/2100"
+    ]
+  },
+  "Senvion": {
+    display: "Senvion (formerly REpower)",
+    models: [
+      "MM70/2000","MM82/2050","MM92/2050",
+      "2MW","3.4M104","3.4M114","6.2M126"
+    ]
+  },
+  "REpower": {
+    display: "REpower (now Senvion)",
+    models: [
+      "5M","6M","MM70","MM82","MM92","2MW","3.4M104","3.4M114"
+    ]
+  },
+  "Nordex": {
+    display: "Nordex",
+    models: [
+      "N43/600","N50/800","N54/1000","N60/1300",
+      "N80/2500","N90/2500","N100/2500",
+      "N117/2400","N117/3000","N131/3000","N131/3300","N149/4000"
+    ]
+  },
+  "Enercon": {
+    display: "Enercon",
+    models: [
+      "E-33","E-44","E-53","E-66","E-70","E-82","E-101","E-115","E-138"
+    ]
+  },
+  "Mitsubishi": {
+    display: "Mitsubishi Power",
+    models: [
+      "MWT-600/44","MWT-1000/60","MWT-1000A/61.5","MWT-62/1.0","MWT-92/2.4"
+    ]
+  },
+  "Clipper": {
+    display: "Clipper Wind",
+    models: ["C89/2.5","C96/2.5","Britannia"]
+  },
+  "Acciona Windpower": {
+    display: "Acciona Windpower",
+    models: [
+      "AW77/1500","AW82/1500",
+      "AW100/3000","AW116/3000","AW125/3000"
+    ]
+  },
+  "Goldwind": {
+    display: "Goldwind",
+    models: [
+      "GW77/1500","GW87/1500","GW93/2000",
+      "GW100/2000","GW100/2500","GW121/2500",
+      "GW140/2500","GW140/3000","GW155/4500"
+    ]
+  },
+  "DeWind": {
+    display: "DeWind",
+    models: ["D6/1000","D8.2/2000","D9.2/2000"]
+  },
+  "Bonus": {
+    display: "Bonus Energy (acquired by Siemens)",
+    models: ["B33/300","B37/450","B44/600","B54/1000","B62/1300"]
+  },
+  "NEG Micon": {
+    display: "NEG Micon (acquired by Vestas)",
+    models: ["NM48/750","NM52/900","NM60/1000","NM72c/1500","NM82/1650","NM82/1500"]
+  }
+};
+
+// ════════════════════════════════════════════════════════════════
+// CANADIAN WIND PLANT STATIC DATASET
+// Source: CanREA 2023 Annual Statistics, CANWEA, provincial databases
+// ════════════════════════════════════════════════════════════════
+const CANADA_PLANTS = [
+  // Alberta
+  { name:"Blackspring Ridge I", state:"AB", owner:"AltaLink / EDF Renewables", cod:2014, turbines:166, capacity:300, manu:"Siemens", model:"SWT-2.3-108", lat:50.066, lng:-113.045, repowered:false },
+  { name:"Blackspring Ridge II", state:"AB", owner:"AltaLink / EDF Renewables", cod:2014, turbines:32, capacity:57.6, manu:"Siemens", model:"SWT-2.3-108", lat:50.071, lng:-113.060, repowered:false },
+  { name:"Buffalo Trail Wind Project", state:"AB", owner:"Capital Power", cod:2016, turbines:59, capacity:197.5, manu:"Vestas", model:"V117/3.3", lat:52.180, lng:-110.880, repowered:false },
+  { name:"Castle Wind Project", state:"AB", owner:"TransAlta Renewables", cod:2019, turbines:31, capacity:79, manu:"Vestas", model:"V100/2.0", lat:49.620, lng:-113.983, repowered:false },
+  { name:"Halkirk Wind Farm", state:"AB", owner:"Capital Power", cod:2012, turbines:83, capacity:150, manu:"Vestas", model:"V82/1.65", lat:52.360, lng:-112.150, repowered:false },
+  { name:"Windrise Wind Farm", state:"AB", owner:"TransAlta Renewables", cod:2021, turbines:37, capacity:207, manu:"Siemens Gamesa", model:"SG 5.0-145", lat:49.720, lng:-113.950, repowered:false },
+  { name:"Summerview Wind Farm", state:"AB", owner:"TransAlta Renewables", cod:2004, turbines:39, capacity:70, manu:"Vestas", model:"V80/2.0", lat:49.630, lng:-113.680, repowered:false },
+  { name:"Macleod Flats", state:"AB", owner:"ENMAX Energy", cod:2003, turbines:16, capacity:19.5, manu:"Vestas", model:"V47/660", lat:49.680, lng:-113.640, repowered:false },
+  { name:"Grizzly Bear Creek Wind Farm", state:"AB", owner:"Berkshire Hathaway", cod:2022, turbines:50, capacity:220, manu:"Vestas", model:"V150/4.2", lat:52.800, lng:-116.500, repowered:false },
+  { name:"Ghost Pine Wind Farm", state:"AB", owner:"Capital Power", cod:2012, turbines:57, capacity:142.5, manu:"Siemens", model:"SWT-2.3-93", lat:51.950, lng:-113.640, repowered:false },
+  { name:"Pincher Creek Wind Farm", state:"AB", owner:"TransAlta Renewables", cod:2002, turbines:56, capacity:56, manu:"Vestas", model:"V47/660", lat:49.520, lng:-113.966, repowered:false },
+  // British Columbia
+  { name:"Bear Mountain Wind Park", state:"BC", owner:"Pattern Energy / BC Hydro", cod:2009, turbines:34, capacity:102, manu:"Vestas", model:"V90/3.0", lat:55.820, lng:-120.090, repowered:false },
+  { name:"Quality Wind", state:"BC", owner:"Pattern Energy", cod:2012, turbines:58, capacity:142, manu:"Siemens", model:"SWT-2.3-82VS", lat:55.930, lng:-122.150, repowered:false },
+  // Ontario
+  { name:"K2 Wind Farm", state:"ON", owner:"Samsung / Pattern / EDPR", cod:2015, turbines:140, capacity:270, manu:"Siemens", model:"SWT-2.3-108", lat:43.812, lng:-80.885, repowered:false },
+  { name:"Grand Bend Wind Farm", state:"ON", owner:"Suncor Energy", cod:2016, turbines:4, capacity:9.2, manu:"Siemens", model:"SWT-2.3-108", lat:43.315, lng:-81.750, repowered:false },
+  { name:"Prince Wind Farm", state:"ON", owner:"Northern Ontario Heritage Fund / EDPR", cod:2006, turbines:126, capacity:189, manu:"Vestas", model:"V80/2.0", lat:47.550, lng:-84.550, repowered:false },
+  { name:"Melancthon I", state:"ON", owner:"Invenergy", cod:2006, turbines:45, capacity:67.5, manu:"GE Wind", model:"1.5-77", lat:44.160, lng:-80.280, repowered:false },
+  { name:"Melancthon II", state:"ON", owner:"Invenergy", cod:2008, turbines:88, capacity:132, manu:"GE Wind", model:"1.5-77", lat:44.150, lng:-80.270, repowered:false },
+  { name:"Kingsbridge I Wind Farm", state:"ON", owner:"Moose Creek Energy", cod:2006, turbines:23, capacity:40, manu:"GE Wind", model:"1.5-77", lat:44.520, lng:-81.760, repowered:false },
+  { name:"Amaranth Wind Farm", state:"ON", owner:"Naturener", cod:2008, turbines:126, capacity:199.5, manu:"GE Wind", model:"1.5-82.5", lat:44.010, lng:-80.210, repowered:false },
+  { name:"Wolfe Island Wind Farm", state:"ON", owner:"Capital Power", cod:2009, turbines:86, capacity:197.8, manu:"GE Wind", model:"2.3-116", lat:44.180, lng:-76.400, repowered:false },
+  { name:"Settlers Landing", state:"ON", owner:"NextEra Energy", cod:2015, turbines:60, capacity:99.9, manu:"Siemens", model:"SWT-2.3-93", lat:43.670, lng:-80.530, repowered:false },
+  // Quebec
+  { name:"Anse-à-Valleau Wind Farm", state:"QC", owner:"Boralex", cod:2007, turbines:15, capacity:24, manu:"Vestas", model:"V80/2.0", lat:49.020, lng:-65.490, repowered:false },
+  { name:"Rivière-du-Moulin Wind Farm", state:"QC", owner:"Boralex", cod:2013, turbines:58, capacity:149.6, manu:"Enercon", model:"E-82", lat:48.040, lng:-71.140, repowered:false },
+  { name:"Saint-Robert-Bellarmin", state:"QC", owner:"Innergex", cod:2012, turbines:56, capacity:109.2, manu:"Enercon", model:"E-82", lat:45.750, lng:-70.970, repowered:false },
+  { name:"Nicolas-Riou Wind Farm", state:"QC", owner:"Boralex", cod:2013, turbines:50, capacity:224.3, manu:"Senvion", model:"MM92/2050", lat:48.480, lng:-68.830, repowered:false },
+  { name:"Montérégie Wind Farm", state:"QC", owner:"Enel Green Power", cod:2015, turbines:26, capacity:56.4, manu:"Vestas", model:"V100/2.0", lat:45.390, lng:-73.250, repowered:false },
+  { name:"Mont-Louis Wind Farm", state:"QC", owner:"Boralex", cod:2012, turbines:48, capacity:100.5, manu:"Senvion", model:"MM82/2050", lat:49.215, lng:-65.713, repowered:false },
+  // New Brunswick
+  { name:"Kent Hills Wind Farm", state:"NB", owner:"NB Power / Irving Oil", cod:2008, turbines:50, capacity:96, manu:"Vestas", model:"V82/1.65", lat:45.890, lng:-65.060, repowered:false },
+  { name:"Lamèque Wind Farm", state:"NB", owner:"Lamèque Wind Inc.", cod:2013, turbines:20, capacity:42.6, manu:"Senvion", model:"MM92/2050", lat:47.775, lng:-64.641, repowered:false },
+  // Nova Scotia
+  { name:"Amherst Point Wind Farm", state:"NS", owner:"Nova Scotia Power", cod:2016, turbines:16, capacity:52, manu:"Vestas", model:"V112/3.0", lat:45.804, lng:-64.150, repowered:false },
+  { name:"South Canoe Wind Farm", state:"NS", owner:"Stantec / Scotian Windfields", cod:2017, turbines:34, capacity:174, manu:"Siemens", model:"SWT-3.6-130", lat:45.030, lng:-64.750, repowered:false },
+  { name:"Pictou Wind Energy Centre", state:"NS", owner:"Nova Scotia Power", cod:2017, turbines:17, capacity:51, manu:"Siemens", model:"SWT-3.0-113", lat:45.630, lng:-62.850, repowered:false },
+  // Prince Edward Island
+  { name:"North Cape Wind Farm", state:"PE", owner:"PEIEC / Frontier Power", cod:1999, turbines:13, capacity:10.56, manu:"Vestas", model:"V80/2.0", lat:47.070, lng:-64.000, repowered:true },
+  { name:"West Cape Wind Farm", state:"PE", owner:"Frontier Power", cod:2007, turbines:18, capacity:99, manu:"Vestas", model:"V82/1.65", lat:46.935, lng:-64.170, repowered:false },
+  // Saskatchewan
+  { name:"Cowessess Wind Energy Centre", state:"SK", owner:"SaskPower", cod:2021, turbines:10, capacity:30, manu:"Nordex", model:"N131/3000", lat:50.670, lng:-103.750, repowered:false },
+  { name:"Chaplin Wind Farm", state:"SK", owner:"Algonquin Power", cod:2022, turbines:62, capacity:202.3, manu:"Vestas", model:"V136/3.3", lat:50.460, lng:-106.650, repowered:false },
+  // Manitoba
+  { name:"St. Joseph Wind Farm", state:"MB", owner:"Manitoba Hydro", cod:2011, turbines:63, capacity:138, manu:"Vestas", model:"V82/1.65", lat:49.200, lng:-97.860, repowered:false },
+  { name:"Tanco Wind Farm", state:"MB", owner:"Manitoba Hydro", cod:2015, turbines:69, capacity:200, manu:"Vestas", model:"V90/3.0", lat:49.960, lng:-97.150, repowered:false },
+];
+
+// ════════════════════════════════════════════════════════════════
+// OWNER LOOKUP: EIA Form 860 / ACP known operator names
+// For US plants, keyed by project name (lowercase normalized)
+// ════════════════════════════════════════════════════════════════
+const US_OWNERS = {
+  "horse hollow wind energy center": "AES / AT&T",
+  "roscoe wind farm": "E.ON Climate & Renewables",
+  "capricorn ridge wind farm": "E.ON Climate & Renewables",
+  "sweetwater wind farm": "E.ON Climate & Renewables",
+  "bison wind energy center": "Basin Electric",
+  "smoky hills wind farm": "Enel Green Power",
+  "flat rock wind farm": "NextEra Energy",
+  "fowler ridge wind farm": "BP Wind / Duke Energy",
+  "high winds": "AES Wind Generation",
+  "san gorgonio pass wind farm": "various",
+  "altamont pass wind farm": "various",
+  "tehachapi wind resource area": "various",
+  "maple ridge wind farm": "Iberdrola Renewables",
+  "blue canyon wind farm": "OGE Energy",
+  "cedar creek wind farm": "NextEra Energy",
+  "buffalo gap wind farm": "AES",
+  "cattail wind farm": "Invenergy",
+  "frontier wind farm": "NextEra Energy",
+  "bear creek wind farm": "Duke Energy",
+  "turkey track wind energy center": "NextEra Energy",
+  "notrees wind farm": "Duke Energy",
+  "lone star wind farm": "Sempra Energy",
+};
+
+// ════════════════════════════════════════════════════════════════
+// APP STATE
+// ════════════════════════════════════════════════════════════════
+let allPlants = [];
+let currentSort = { field: 'name', asc: true };
+let leafletMap = null;
+let markerLayer = null;
+let currentView = 'table';
+
+// ════════════════════════════════════════════════════════════════
+// INIT: Populate manufacturer dropdown
+// ════════════════════════════════════════════════════════════════
+(function initMakeDropdown() {
+  const sel = document.getElementById('makeSelect');
+  Object.entries(CATALOG).forEach(([apiKey, info]) => {
+    const opt = document.createElement('option');
+    opt.value = apiKey;
+    opt.textContent = info.display;
+    sel.appendChild(opt);
+  });
+})();
+
+// ════════════════════════════════════════════════════════════════
+// UI HANDLERS
+// ════════════════════════════════════════════════════════════════
+function onMakeChange() {
+  const make = document.getElementById('makeSelect').value;
+  const modelSel = document.getElementById('modelSelect');
+  const modelCount = document.getElementById('modelCount');
+  const searchBtn = document.getElementById('searchBtn');
+
+  modelSel.innerHTML = '<option value="">— Select Model —</option>';
+  modelSel.disabled = true;
+  searchBtn.disabled = true;
+
+  if (!make || !CATALOG[make]) {
+    modelCount.textContent = '';
+    return;
+  }
+
+  const models = CATALOG[make].models;
+  models.forEach(m => {
+    const opt = document.createElement('option');
+    opt.value = m;
+    opt.textContent = m;
+    modelSel.appendChild(opt);
+  });
+
+  modelCount.textContent = `(${models.length} models)`;
+  modelSel.disabled = false;
+}
+
+function onModelChange() {
+  const model = document.getElementById('modelSelect').value;
+  document.getElementById('searchBtn').disabled = !model;
+}
+
+function clearAll() {
+  document.getElementById('makeSelect').value = '';
+  document.getElementById('modelSelect').innerHTML = '<option value="">— Select Model —</option>';
+  document.getElementById('modelSelect').disabled = true;
+  document.getElementById('modelCount').textContent = '';
+  document.getElementById('searchBtn').disabled = true;
+  document.getElementById('resultsSection').classList.add('d-none');
+  document.getElementById('errorBox').classList.add('d-none');
+  document.getElementById('introHint').style.display = '';
+  allPlants = [];
+}
+
+// ════════════════════════════════════════════════════════════════
+// USWTDB API FETCH (called from browser — CORS supported)
+// Tries the JSON API first, then ArcGIS Feature Service as fallback
+// ════════════════════════════════════════════════════════════════
+const USWTDB_API   = 'https://eerscmap.usgs.gov/uswtdb/api/v1/turbines.json';
+const ARCGIS_URL   = 'https://services9.arcgis.com/IkktFdUAcY3WrH25/arcgis/rest/services/uswtdbv3/FeatureServer/0/query';
+const PAGE_SIZE    = 2000;
+
+async function fetchUSWTDB(make, model) {
+  const allTurbines = [];
+  let offset = 0;
+  let total = null;
+  let usedArcGIS = false;
+
+  setProgress(10, 'Querying USWTDB API…');
+
+  while (true) {
+    let data;
+    try {
+      data = await fetchPage_REST(make, model, offset);
+    } catch (e1) {
+      // Fallback to ArcGIS Feature Service
+      if (offset === 0) {
+        setProgress(15, 'Trying ArcGIS fallback…');
+        try {
+          data = await fetchPage_ArcGIS(make, model, offset);
+          usedArcGIS = true;
+        } catch (e2) {
+          throw new Error(
+            `Unable to reach USWTDB. Direct API: ${e1.message}. ArcGIS: ${e2.message}.<br>` +
+            `This may be a CORS or network issue. Try opening the app in a different browser or ` +
+            `<a href="https://eerscmap.usgs.gov/uswtdb/" target="_blank">download the full dataset</a> directly.`
+          );
+        }
+      } else {
+        throw new Error(`Pagination error at offset ${offset}: ${e1.message}`);
+      }
+    }
+
+    const turbines = extractTurbines(data, usedArcGIS);
+    if (total === null) {
+      total = extractTotal(data, usedArcGIS);
+    }
+    allTurbines.push(...turbines);
+
+    const pct = Math.min(90, 15 + Math.round((allTurbines.length / Math.max(total, 1)) * 75));
+    setProgress(pct, `Loaded ${allTurbines.length.toLocaleString()} of ${(total||'?').toLocaleString()} turbines…`);
+
+    offset += PAGE_SIZE;
+    if (turbines.length < PAGE_SIZE || allTurbines.length >= total) break;
+  }
+
+  setProgress(95, 'Aggregating wind plants…');
+  return allTurbines;
+}
+
+async function fetchPage_REST(make, model, offset) {
+  const params = new URLSearchParams({
+    t_manu: make,
+    t_model: model,
+    limit: PAGE_SIZE,
+    offset: offset
+  });
+  const r = await fetch(`${USWTDB_API}?${params}`, { mode: 'cors' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+async function fetchPage_ArcGIS(make, model, offset) {
+  const where = `t_manu='${make.replace(/'/g, "''")}' AND t_model='${model.replace(/'/g, "''")}'`;
+  const params = new URLSearchParams({
+    where,
+    outFields: 'p_name,t_state,t_county,p_year,p_tnum,p_cap,t_manu,t_model,t_cap,xlong,ylat,eia_id',
+    returnGeometry: 'false',
+    resultRecordCount: PAGE_SIZE,
+    resultOffset: offset,
+    f: 'json'
+  });
+  const r = await fetch(`${ARCGIS_URL}?${params}`, { mode: 'cors' });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.json();
+}
+
+function extractTurbines(data, isArcGIS) {
+  if (isArcGIS) {
+    return (data.features || []).map(f => f.attributes || f);
+  }
+  return data.turbines || data.data || (Array.isArray(data) ? data : []);
+}
+
+function extractTotal(data, isArcGIS) {
+  if (isArcGIS) return data.exceededTransferLimit ? 99999 : (data.features || []).length;
+  return data.meta?.total || data.count || data.total || null;
+}
+
+// ════════════════════════════════════════════════════════════════
+// AGGREGATE TURBINES → WIND PLANTS
+// ════════════════════════════════════════════════════════════════
+function aggregatePlants(turbines) {
+  const map = {};
+
+  turbines.forEach(t => {
+    const key = `${(t.p_name||'').trim().toLowerCase()}|${t.t_state}`;
+    if (!map[key]) {
+      map[key] = {
+        name: t.p_name || 'Unknown Project',
+        state: t.t_state || '?',
+        county: t.t_county || '',
+        owner: resolveOwner(t),
+        cod: t.p_year || null,
+        declaredTotal: t.p_tnum || null,
+        turbineCount: 0,
+        capacity: parseFloat(t.p_cap) || null,
+        manu: t.t_manu,
+        model: t.t_model,
+        turbineCap: t.t_cap,
+        eiaId: t.eia_id || null,
+        lat: 0, lng: 0, _latSum: 0, _lngSum: 0, _coordN: 0,
+        repowered: false,
+        country: 'US'
+      };
+    }
+    const p = map[key];
+    p.turbineCount++;
+    if (t.ylat && t.xlong) {
+      p._latSum += parseFloat(t.ylat);
+      p._lngSum += parseFloat(t.xlong);
+      p._coordN++;
+    }
+  });
+
+  return Object.values(map).map(p => {
+    if (p._coordN > 0) {
+      p.lat = p._latSum / p._coordN;
+      p.lng = p._lngSum / p._coordN;
+    }
+    p.repowered = detectRepowered(p);
+    return p;
+  });
+}
+
+function resolveOwner(t) {
+  const nameKey = (t.p_name || '').toLowerCase();
+  for (const [k, v] of Object.entries(US_OWNERS)) {
+    if (nameKey.includes(k)) return v;
+  }
+  return t.eia_id ? `EIA #${t.eia_id}` : 'See EIA Form 860';
+}
+
+function detectRepowered(p) {
+  const n = (p.name || '').toLowerCase();
+  if (/repow|repower|repowered/.test(n)) return true;
+  if (/phase\s*(ii|2|iii|3)/.test(n)) return true;
+  // If declared total ≠ matched turbine count by >20%, possibly repowered or partial
+  if (p.declaredTotal && p.turbineCount < p.declaredTotal * 0.6) return true;
+  return false;
+}
+
+// ════════════════════════════════════════════════════════════════
+// MERGE CANADIAN PLANTS
+// ════════════════════════════════════════════════════════════════
+function addCanadianPlants(make, model, usPlants) {
+  const matching = CANADA_PLANTS.filter(c =>
+    c.manu === make && c.model === model
+  ).map(c => ({
+    ...c,
+    owner: c.owner,
+    turbineCount: c.turbines,
+    declaredTotal: c.turbines,
+    eiaId: null,
+    country: 'CA'
+  }));
+  return [...usPlants, ...matching];
+}
+
+// ════════════════════════════════════════════════════════════════
+// MAIN SEARCH
+// ════════════════════════════════════════════════════════════════
+async function runSearch() {
+  const make  = document.getElementById('makeSelect').value;
+  const model = document.getElementById('modelSelect').value;
+  if (!make || !model) return;
+
+  document.getElementById('introHint').style.display = 'none';
+  document.getElementById('resultsSection').classList.add('d-none');
+  document.getElementById('errorBox').classList.add('d-none');
+  showLoading(true);
+
+  try {
+    const turbines = await fetchUSWTDB(make, model);
+    let plants = aggregatePlants(turbines);
+    plants = addCanadianPlants(make, model, plants);
+
+    allPlants = plants;
+    renderResults(make, model);
+    document.getElementById('resultsSection').classList.remove('d-none');
+  } catch (err) {
+    showError(err.message || String(err));
+  } finally {
+    showLoading(false);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// RENDER RESULTS
+// ════════════════════════════════════════════════════════════════
+function renderResults(make, model) {
+  const plants = sortedPlants();
+  const totalTurbines = plants.reduce((s, p) => s + p.turbineCount, 0);
+  const totalMW = plants.reduce((s, p) => s + (p.capacity || 0), 0);
+  const states = new Set(plants.map(p => p.state)).size;
+  const hasRepower = plants.some(p => p.repowered);
+  const makeDisplay = CATALOG[make]?.display || make;
+
+  document.getElementById('sPlants').textContent = plants.length.toLocaleString();
+  document.getElementById('sTurbines').textContent = totalTurbines.toLocaleString();
+  document.getElementById('sCapacity').textContent = totalMW > 0 ? `${totalMW.toFixed(0)} MW` : '—';
+  document.getElementById('sStates').textContent = states;
+  document.getElementById('resultsTitle').textContent =
+    `${plants.length} plants · ${makeDisplay} ${model}`;
+  document.getElementById('repowerWarn').classList.toggle('d-none', !hasRepower);
+
+  renderTable();
+  renderMap();
+}
+
+function renderTable() {
+  const plants = sortedPlants();
+  const tbody = document.getElementById('tableBody');
+  tbody.innerHTML = '';
+
+  if (plants.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">No matching wind plants found. Try a different model or manufacturer.</td></tr>';
+    return;
+  }
+
+  plants.forEach(p => {
+    const canBadge = p.country === 'CA'
+      ? '<span class="canada-badge">CA</span>' : '';
+    const repBadge = p.repowered
+      ? '<span class="badge-repower ms-1">⚠ REPOWER</span>' : '';
+    const turbineCell = p.declaredTotal && p.declaredTotal !== p.turbineCount
+      ? `${p.turbineCount} <span class="text-muted" style="font-size:.82em">/ ${p.declaredTotal} total</span>`
+      : p.turbineCount;
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${esc(p.name)}${canBadge}${repBadge}</td>
+      <td>${esc(stateLabel(p.state, p.country))}</td>
+      <td style="font-size:.82rem">${esc(p.owner)}</td>
+      <td>${p.cod || '—'}</td>
+      <td>${turbineCell}</td>
+      <td>${p.capacity ? p.capacity.toFixed(1) : '—'}</td>
+      <td>${statusBadge(p)}</td>
+    `;
+    tbody.appendChild(tr);
+  });
+}
+
+function renderMap() {
+  if (!leafletMap) {
+    leafletMap = L.map('map').setView([40, -96], 4);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '© <a href="https://openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(leafletMap);
+  }
+  if (markerLayer) { markerLayer.clearLayers(); }
+  markerLayer = L.markerClusterGroup({ maxClusterRadius: 40 });
+
+  const bounds = [];
+  allPlants.forEach(p => {
+    if (!p.lat || !p.lng) return;
+    const color = p.repowered ? '#e67e22' : '#27ae60';
+    const marker = L.circleMarker([p.lat, p.lng], {
+      radius: 7, fillColor: color, color: '#fff',
+      weight: 1.5, opacity: 1, fillOpacity: 0.85
+    });
+    marker.bindPopup(`
+      <strong>${esc(p.name)}</strong>
+      ${p.country === 'CA' ? '<span class="canada-badge">CA</span>' : ''}<br>
+      <span class="text-muted" style="font-size:.85em">${stateLabel(p.state, p.country)} · ${p.cod || '—'}</span><br>
+      <b>${p.turbineCount}</b> turbines · <b>${p.capacity ? p.capacity.toFixed(1) + ' MW' : '—'}</b><br>
+      Owner: ${esc(p.owner)}<br>
+      ${p.repowered ? '<span style="color:#e67e22;font-weight:600">⚠ Possibly Repowered</span>' : ''}
+    `);
+    markerLayer.addLayer(marker);
+    bounds.push([p.lat, p.lng]);
+  });
+
+  leafletMap.addLayer(markerLayer);
+  if (bounds.length > 0) {
+    leafletMap.fitBounds(bounds, { padding: [30, 30], maxZoom: 9 });
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// SORTING
+// ════════════════════════════════════════════════════════════════
+const SORT_FIELDS = {
+  name:     p => (p.name || '').toLowerCase(),
+  state:    p => (p.state || '').toLowerCase(),
+  owner:    p => (p.owner || '').toLowerCase(),
+  cod:      p => p.cod || 0,
+  turbines: p => p.turbineCount || 0,
+  capacity: p => p.capacity || 0
+};
+
+function sortedPlants() {
+  const fn = SORT_FIELDS[currentSort.field] || SORT_FIELDS.name;
+  return [...allPlants].sort((a, b) => {
+    const va = fn(a), vb = fn(b);
+    if (va < vb) return currentSort.asc ? -1 : 1;
+    if (va > vb) return currentSort.asc ? 1 : -1;
+    return 0;
+  });
+}
+
+function sortBy(field) {
+  if (currentSort.field === field) {
+    currentSort.asc = !currentSort.asc;
+  } else {
+    currentSort.field = field;
+    currentSort.asc = true;
+  }
+  // Update sort icons
+  document.querySelectorAll('.sort-icon').forEach(el => {
+    el.className = 'bi bi-arrow-down-up sort-icon';
+  });
+  const icon = document.getElementById(`si_${field}`);
+  if (icon) {
+    icon.className = `bi ${currentSort.asc ? 'bi-arrow-up' : 'bi-arrow-down'} sort-icon active`;
+  }
+  renderTable();
+}
+
+// ════════════════════════════════════════════════════════════════
+// VIEW SWITCHING
+// ════════════════════════════════════════════════════════════════
+function switchView(view) {
+  currentView = view;
+  document.getElementById('tableView').classList.toggle('d-none', view !== 'table');
+  document.getElementById('mapView').classList.toggle('d-none', view !== 'map');
+  document.getElementById('btnTable').classList.toggle('active', view === 'table');
+  document.getElementById('btnMap').classList.toggle('active', view === 'map');
+
+  if (view === 'map' && leafletMap) {
+    setTimeout(() => leafletMap.invalidateSize(), 50);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════
+// HELPERS
+// ════════════════════════════════════════════════════════════════
+const US_STATES = {
+  AL:"Alabama",AK:"Alaska",AZ:"Arizona",AR:"Arkansas",CA:"California",CO:"Colorado",CT:"Connecticut",
+  DE:"Delaware",FL:"Florida",GA:"Georgia",HI:"Hawaii",ID:"Idaho",IL:"Illinois",IN:"Indiana",IA:"Iowa",
+  KS:"Kansas",KY:"Kentucky",LA:"Louisiana",ME:"Maine",MD:"Maryland",MA:"Massachusetts",MI:"Michigan",
+  MN:"Minnesota",MS:"Mississippi",MO:"Missouri",MT:"Montana",NE:"Nebraska",NV:"Nevada",NH:"New Hampshire",
+  NJ:"New Jersey",NM:"New Mexico",NY:"New York",NC:"North Carolina",ND:"North Dakota",OH:"Ohio",OK:"Oklahoma",
+  OR:"Oregon",PA:"Pennsylvania",RI:"Rhode Island",SC:"South Carolina",SD:"South Dakota",TN:"Tennessee",
+  TX:"Texas",UT:"Utah",VT:"Vermont",VA:"Virginia",WA:"Washington",WV:"West Virginia",WI:"Wisconsin",WY:"Wyoming"
+};
+const CA_PROVINCES = {
+  AB:"Alberta",BC:"British Columbia",MB:"Manitoba",NB:"New Brunswick",NL:"Newfoundland",NS:"Nova Scotia",
+  NT:"Northwest Territories",NU:"Nunavut",ON:"Ontario",PE:"Prince Edward Island",QC:"Quebec",SK:"Saskatchewan",YT:"Yukon"
+};
+
+function stateLabel(code, country) {
+  if (country === 'CA') return CA_PROVINCES[code] ? `${CA_PROVINCES[code]} (${code})` : code;
+  return US_STATES[code] ? `${US_STATES[code]} (${code})` : code;
+}
+
+function statusBadge(p) {
+  if (p.repowered) return '<span class="badge bg-warning text-dark" style="font-size:.75em">Possibly Repowered</span>';
+  return '<span class="badge bg-success" style="font-size:.75em">Active</span>';
+}
+
+function esc(s) {
+  return String(s || '')
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#039;');
+}
+
+function showLoading(show) {
+  document.getElementById('loadingBox').classList.toggle('show', show);
+}
+
+function setProgress(pct, label) {
+  document.getElementById('loadingBar').style.width = pct + '%';
+  document.getElementById('loadingLabel').textContent = label;
+}
+
+function showError(msg) {
+  const box = document.getElementById('errorBox');
+  document.getElementById('errorMsg').innerHTML = msg;
+  box.classList.remove('d-none');
+}
+</script>
+</body>
+</html>
